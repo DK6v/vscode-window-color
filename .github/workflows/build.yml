@@ -1,0 +1,60 @@
+name: Release VSIX
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag (for example, v0.1.0)
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: vsix-release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
+    steps:
+      - name: Validate tag format
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            printf '%s\n' 'Expected a tag like v0.1.46.' >&2
+            exit 1
+          fi
+
+      - name: Check out tag
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+
+      - name: Check package version
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          if [[ "$RELEASE_TAG" != "v$version" ]]; then
+            printf 'Tag %s does not match package.json version %s.\n' "$RELEASE_TAG" "$version" >&2
+            exit 1
+          fi
+
+      - name: Test and package in the Dev Container
+        run: |
+          npm exec --yes --package=@devcontainers/cli@0.80.0 -- \
+            devcontainer up --workspace-folder "$GITHUB_WORKSPACE"
+          npm exec --yes --package=@devcontainers/cli@0.80.0 -- \
+            devcontainer exec --workspace-folder "$GITHUB_WORKSPACE" sh -lc 'npm test && npm run package'
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          asset=$(node -p 'const { name, version } = require("./package.json"); `.artifacts/${name}-${version}.vsix`')
+          unzip -tq "$asset"
+          gh release create "$RELEASE_TAG" "$asset" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "Window Color $RELEASE_TAG"

@@ -1,0 +1,12 @@
+.artifacts/**
+.devcontainer/**
+.git/**
+.gitignore
+.github/**
+.vscode/**
+docs/screenshots/**
+media/icon.svg
+scripts/**
+test/**
+code
+**/*.vsix
