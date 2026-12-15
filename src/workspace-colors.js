@@ -68,14 +68,14 @@ function createWorkspaceColors(storage, legacy, readColors, writeColors) {
     await store(committed);
   }
 
-  async function apply(model, desired, explicit) {
+  async function apply(model, desired, explicit, prior = committed.owned) {
     const current = readColors();
-    const { next, owned } = reconcile(current, committed.owned, desired, explicit);
+    const { next, owned } = reconcile(current, prior, desired, explicit);
     const state = { ...model, owned };
     const changes = colorChanges(current, next);
     if (!changes.length) {
       if (JSON.stringify(state) !== JSON.stringify(committed)) await store(state);
-      return;
+      return false;
     }
 
     await store(committed, changes);
@@ -93,9 +93,20 @@ function createWorkspaceColors(storage, legacy, readColors, writeColors) {
       await recover().catch(() => {});
       throw error;
     }
+    return true;
   }
 
-  return { read: () => committed, apply, recover };
+  async function reset(model, previousOwned = {}) {
+    const prior = { ...previousOwned, ...committed.owned };
+    for (const [key, entry] of Object.entries(committed.owned)) {
+      const previous = previousOwned[key];
+      // When Tintify replaced an old palette value, restore the value before both palettes.
+      if (previous && entry.original === previous.applied) prior[key] = { ...previous, applied: entry.applied };
+    }
+    return apply(model, {}, true, prior);
+  }
+
+  return { read: () => committed, apply, recover, reset };
 }
 
 module.exports = { createWorkspaceColors, createWorkspaceColorStore };

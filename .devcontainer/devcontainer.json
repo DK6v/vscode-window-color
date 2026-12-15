@@ -1,5 +1,5 @@
 {
-  "name": "Window Color — VS Code extension",
+  "name": "Tintify — VS Code extension",
   "build": { "dockerfile": "Dockerfile" },
   "remoteUser": "node"
 }

@@ -55,6 +55,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           asset=$(node -p 'const { name, version } = require("./package.json"); `.artifacts/${name}-${version}.vsix`')
+          display_name=$(node -p 'require("./package.json").displayName')
           unzip -tq "$asset"
           gh release create "$RELEASE_TAG" "$asset" \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "Window Color $RELEASE_TAG"
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "$display_name $RELEASE_TAG"

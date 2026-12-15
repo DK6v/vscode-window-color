@@ -9,9 +9,9 @@ const { createWorkspaceColors, createWorkspaceColorStore } = require('../src/wor
 
 // Run through the VS Code desktop test host, in a disposable workspace/profile.
 exports.run = async function run() {
-  const extension = vscode.extensions.getExtension('dk6v.vscode-window-color');
+  const extension = vscode.extensions.getExtension('dk6v.vscode-tintify');
   assert.ok(extension);
-  assert.equal(extension.packageJSON.displayName, 'Window Color');
+  assert.equal(extension.packageJSON.displayName, 'Tintify');
   await extension.activate();
   const commands = await vscode.commands.getCommands();
   for (const { command } of extension.packageJSON.contributes.commands) {
@@ -56,5 +56,5 @@ exports.run = async function run() {
     await update(before);
     await rm(scratch, { recursive: true, force: true });
   }
-  console.log('Window Color smoke test passed');
+  console.log('Tintify smoke test passed');
 };

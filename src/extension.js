@@ -1,6 +1,7 @@
 'use strict';
 
 const { randomUUID } = require('node:crypto');
+const { dirname, join } = require('node:path');
 const vscode = require('vscode');
 const { displayName } = require('../package.json');
 const { BARS, PALETTES, paletteColors, readableText, barBackgrounds, colorOverrides, themeWarning } = require('./colors');
@@ -10,8 +11,12 @@ const { createWorkspaceColors, createWorkspaceColorStore } = require('./workspac
 const { themeOverrides } = require('./theme-overrides');
 
 const CUSTOM_PALETTES = 'windowColor.customPalettes';
+const PREVIOUS_EXTENSION_ID = 'dk6v.vscode-window-color';
 const BUILTIN_PALETTES = Object.entries(PALETTES);
 const PREVIEW_LABEL = 'Preview Colors';
+const MANAGED_COLOR_KEYS = new Set(Object.keys(colorOverrides(
+  { background: '#000000', foreground: '#ffffff' }, BARS.map(({ id }) => id), 'dark',
+)));
 
 function toneOf(theme = vscode.window.activeColorTheme) {
   switch (theme.kind) {
@@ -52,7 +57,9 @@ function activate(context) {
   const report = error => vscode.window.showErrorMessage(`${displayName}: ${error?.message ?? error}`);
   const paletteStore = createPaletteStore(context.globalStorageUri.fsPath, () => context.globalState.get(CUSTOM_PALETTES, []));
   const workbench = () => vscode.workspace.getConfiguration('workbench');
-  const workspaceColors = createWorkspaceColors(createWorkspaceColorStore(context.storageUri?.fsPath),
+  const storagePath = context.storageUri?.fsPath;
+  const previousWorkspaceStore = createWorkspaceColorStore(storagePath && join(dirname(storagePath), PREVIOUS_EXTENSION_ID));
+  const workspaceColors = createWorkspaceColors(createWorkspaceColorStore(storagePath),
     context.workspaceState.get('windowColor.state'),
     () => workbench().inspect('colorCustomizations')?.workspaceValue ?? {},
     colors => workbench().update('colorCustomizations', Object.keys(colors).length ? colors : undefined, vscode.ConfigurationTarget.Workspace),
@@ -69,7 +76,25 @@ function activate(context) {
     ...saved.map(paint => ({ ...paint, custom: true })),
     ...BUILTIN_PALETTES.map(([id, [label]]) => ({ id, label, ...paletteColors(id, tone) })),
   ];
-  const schedule = (patch, { automatic = false, tone } = {}) => {
+  async function previousOverrides(model) {
+    if (model.previousIdColorsReset) return undefined;
+    try {
+      const record = await previousWorkspaceStore.read();
+      if (!record) return undefined;
+      const owned = record.state?.owned;
+      if (!owned || typeof owned !== 'object' || Array.isArray(owned) || record.pending?.length) {
+        throw new Error('Previous workspace colors are unavailable.');
+      }
+      // The old journal is read-only. Don't use it again after a user has reset these colors.
+      model.previousIdColorsReset = true;
+      return Object.fromEntries(Object.entries(owned)
+        .filter(([key, value]) => MANAGED_COLOR_KEYS.has(key) && typeof value?.applied === 'string'));
+    } catch {
+      void vscode.window.showWarningMessage(`${displayName}: Could not restore colors from Window Color's workspace data. Use Reset Colors in the old extension to reset those colors.`);
+      return undefined;
+    }
+  }
+  const schedule = (patch, { automatic = false, tone, reset = false } = {}) => {
     const run = writes.then(async () => {
       await workspaceColors.recover();
       const prev = state();
@@ -84,12 +109,15 @@ function activate(context) {
         ? paletteColors(model.choice.id, activeTone)
         : model.choice;
       const desired = paint ? colorOverrides(paint, paint.bars ?? model.bars, activeTone) : {};
-      await workspaceColors.apply(model, desired, !automatic);
+      const changed = reset
+        ? await workspaceColors.reset(model, await previousOverrides(model))
+        : await workspaceColors.apply(model, desired, !automatic);
       if (!automatic && paint) {
         const warning = themeWarning(desired, themeOverrides(vscode.workspace, activeTone));
         if (warning) void vscode.window.showWarningMessage(`${displayName}: ${warning}`);
       }
       await preview.refresh();
+      return changed;
     });
     writes = run.catch(() => {});
     return run;
@@ -134,7 +162,7 @@ function activate(context) {
       previewItem,
       ...(custom.length ? [separator('Custom Palettes'), ...custom] : []),
       separator('Built-in Palettes'), ...builtin,
-    ], { placeHolder: 'Choose a palette for this workspace', matchOnDescription: true });
+    ], { placeHolder: 'Choose a color for this workspace', matchOnDescription: true });
     if (pick === previewItem) return preview.open();
     if (pick?.id) {
       await applyPalette(pick.id);
@@ -235,8 +263,8 @@ function activate(context) {
       await schedule(choice?.bars === undefined ? { bars } : { choice: { ...choice, bars } });
     }),
     command('reset', async () => {
-      await schedule({ choice: undefined });
-      vscode.window.showInformationMessage(`${displayName}: workspace colors reset.`);
+      const changed = await schedule({ choice: undefined }, { reset: true });
+      vscode.window.showInformationMessage(`${displayName}: ${changed ? 'workspace colors reset.' : 'no unchanged palette colors to reset.'}`);
     }),
     vscode.window.onDidChangeActiveColorTheme(theme => schedule({}, { automatic: true, tone: toneOf(theme) }).catch(report)),
     vscode.workspace.onDidChangeConfiguration(event => {

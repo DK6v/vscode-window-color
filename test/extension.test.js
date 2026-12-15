@@ -31,12 +31,15 @@ function harness({ initialState, global = new Map(), autoAck = true } = {}) {
   const events = {};
   const errors = [];
   const warnings = [];
+  const information = [];
   let latestPanel;
   if (!profiles.has(global)) profiles.set(global, fs.mkdtempSync(join(root, 'profile-')));
   const profile = profiles.get(global);
   const library = createPaletteStore(profile, () => global.get('windowColor.customPalettes') ?? []);
-  const workspaceDirectory = fs.mkdtempSync(join(root, 'workspace-'));
+  const workspaceRoot = fs.mkdtempSync(join(root, 'workspace-'));
+  const workspaceDirectory = join(workspaceRoot, `${manifest.publisher}.${manifest.name}`);
   const workspaceStore = createWorkspaceColorStore(workspaceDirectory);
+  const previousWorkspaceStore = createWorkspaceColorStore(join(workspaceRoot, 'dk6v.vscode-window-color'));
   const readState = async () => (await workspaceStore.read())?.state ?? initialState;
   const ws = { 'editor.background': '#010203' };
   const config = {
@@ -53,7 +56,7 @@ function harness({ initialState, global = new Map(), autoAck = true } = {}) {
     onDidChangeActiveColorTheme: cb => { events.theme = cb; return { dispose() {} }; },
     showErrorMessage: async message => { errors.push(message); },
     showWarningMessage: async message => { warnings.push(message); },
-    showInformationMessage: async () => {},
+    showInformationMessage: async message => { information.push(message); },
     createWebviewPanel: (_viewType, title) => {
       let onMessage;
       let onDispose;
@@ -121,15 +124,16 @@ function harness({ initialState, global = new Map(), autoAck = true } = {}) {
     window.activeColorTheme = { kind };
     await events.theme(window.activeColorTheme);
   };
-  return { activate, run, switchTheme, window, ws, global, errors, warnings, config, workspaceStore, readState, profile,
+  return { activate, run, switchTheme, window, ws, global, errors, warnings, information, config, workspaceStore, previousWorkspaceStore, readState, profile,
     listPalettes: library.list, openPreview, applyPalette, latestPanel: () => latestPanel };
 }
 
-test('Window Color uses the dk6v publisher and keeps its command IDs', () => {
-  assert.equal(manifest.displayName, 'Window Color');
-  assert.equal(`${manifest.publisher}.${manifest.name}`, 'dk6v.vscode-window-color');
+test('Tintify uses the dk6v publisher and keeps its command IDs', () => {
+  assert.equal(manifest.displayName, 'Tintify');
+  assert.equal(`${manifest.publisher}.${manifest.name}`, 'dk6v.vscode-tintify');
   assert.deepEqual(manifest.contributes.commands.map(command => command.command), ['windowColor.pickPalette', 'windowColor.selectBars', 'windowColor.reset']);
   assert.ok(manifest.contributes.commands.every(command => command.category === manifest.displayName));
+  assert.equal(manifest.contributes.commands.find(command => command.command === 'windowColor.pickPalette').title, 'Choose Color');
 });
 
 test('the Marketplace icon is a square PNG of at least 128 pixels', () => {
@@ -141,7 +145,7 @@ test('the Marketplace icon is a square PNG of at least 128 pixels', () => {
   assert.ok(width >= 128);
 });
 
-test('Choose Palette shows swatches without HEX codes and applies the selected palette', async () => {
+test('Choose Color shows swatches without HEX codes and applies the selected palette', async () => {
   const { activate, run, window, ws, errors, latestPanel } = harness();
   activate();
   window.showQuickPick = async (items, options) => {
@@ -150,6 +154,7 @@ test('Choose Palette shows swatches without HEX codes and applies the selected p
     assert.deepEqual(group, { label: 'Built-in Palettes', kind: -1 });
     assert.equal(palettes[0].label, 'Brick Dust');
     assert.ok(palettes.every(item => item.id && !item.kind));
+    assert.equal(options.placeHolder, 'Choose a color for this workspace');
     assert.equal(options.matchOnDescription, true);
     for (const item of palettes) {
       assert.equal(item.buttons, undefined);
@@ -174,8 +179,8 @@ test('Preview Colors shows the sections in order and Cancel closes without apply
   const { activate, openPreview, ws, errors } = harness();
   activate();
   const panel = await openPreview();
-  assert.equal(panel.title, 'Window Color: Preview');
-  assert.match(panel.webview.html, /<title>Window Color: Preview<\/title>/);
+  assert.equal(panel.title, 'Tintify: Preview');
+  assert.match(panel.webview.html, /<title>Tintify: Preview<\/title>/);
   const sections = Array.from(panel.webview.html.matchAll(/\bid="(preview|preview-builtin-list|preview-custom-list|custom-colors)"/g), match => match[1]);
   assert.deepEqual(sections, ['preview', 'preview-builtin-list', 'preview-custom-list', 'custom-colors']);
   assert.match(panel.webview.html, /<details id="preview-builtin" open>\s*<summary\b[^>]*>\s*<h2>Built-in Palettes\b/);
@@ -227,6 +232,54 @@ test('commands keep their choice through theme changes and reset only their own 
   ws.colors['statusBar.foreground'] = '#abcdef';
   await run('reset');
   assert.deepEqual(ws.colors, { 'editor.background': '#010203', 'statusBar.foreground': '#abcdef' });
+  assert.deepEqual(errors, []);
+});
+
+test('Reset Colors undoes still-matching overrides from the previous extension ID only once', async () => {
+  const { activate, run, switchTheme, ws, errors, information, previousWorkspaceStore } = harness();
+  const title = 'titleBar.activeBackground';
+  const foreground = 'titleBar.activeForeground';
+  const previous = { state: { bars: ['title'], owned: {
+    [title]: { original: '#112233', applied: '#771122' },
+    [foreground]: { applied: '#ffffff' },
+    'titleBar.inactiveBackground': { applied: '#552233' },
+    'editor.background': { applied: '#010203' },
+  } } };
+  await previousWorkspaceStore.write(previous);
+  const before = { 'editor.background': '#010203', [title]: '#771122', [foreground]: '#abcdef', 'titleBar.inactiveBackground': '#552233' };
+  ws.colors = { ...before };
+  activate();
+  await switchTheme(1);
+  assert.deepEqual(ws.colors, before);
+
+  await run('reset');
+  assert.deepEqual(ws.colors, { 'editor.background': '#010203', [title]: '#112233', [foreground]: '#abcdef' });
+  assert.equal(information.at(-1), 'Tintify: workspace colors reset.');
+  assert.deepEqual(await previousWorkspaceStore.read(), previous);
+
+  ws.colors[title] = '#771122';
+  activate();
+  await run('reset');
+  assert.equal(ws.colors[title], '#771122');
+  assert.equal(information.at(-1), 'Tintify: no unchanged palette colors to reset.');
+  assert.deepEqual(errors, []);
+});
+
+test('Reset Colors restores the original theme after a Tintify palette replaced a Window Color palette', async () => {
+  const { activate, run, ws, errors, applyPalette, previousWorkspaceStore } = harness();
+  const title = 'titleBar.activeBackground';
+  const foreground = 'titleBar.activeForeground';
+  await previousWorkspaceStore.write({ state: { bars: ['title'], owned: {
+    [title]: { original: '#112233', applied: '#334455' },
+    [foreground]: { applied: '#eeeeee' },
+  } } });
+  ws.colors = { 'editor.background': '#010203', [title]: '#334455', [foreground]: '#eeeeee' };
+  activate();
+  await applyPalette();
+  assert.notEqual(ws.colors[title], '#334455');
+
+  await run('reset');
+  assert.deepEqual(ws.colors, { 'editor.background': '#010203', [title]: '#112233' });
   assert.deepEqual(errors, []);
 });
 

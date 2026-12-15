@@ -1,11 +1,11 @@
 {
-  "name": "vscode-window-color",
-  "displayName": "Window Color",
-  "description": "Give each VS Code workspace its own accent colors.",
-  "version": "1.0.0",
+  "name": "vscode-tintify",
+  "displayName": "Tintify",
+  "description": "Color-code your VS Code windows by workspace.",
+  "version": "1.0.2",
   "publisher": "dk6v",
   "license": "GPL-3.0-only",
-  "repository": { "type": "git", "url": "https://github.com/DK6v/vscode-window-color.git" },
+  "repository": { "type": "git", "url": "https://github.com/DK6v/vscode-tintify.git" },
   "engines": { "vscode": "^1.86.0" },
   "categories": ["Themes"],
   "keywords": ["window", "workspace", "title bar", "color"],
@@ -16,9 +16,9 @@
   "capabilities": { "untrustedWorkspaces": { "supported": true } },
   "contributes": {
     "commands": [
-      { "command": "windowColor.pickPalette", "category": "Window Color", "title": "Choose Palette" },
-      { "command": "windowColor.selectBars", "category": "Window Color", "title": "Select Bars" },
-      { "command": "windowColor.reset", "category": "Window Color", "title": "Reset Colors" }
+      { "command": "windowColor.pickPalette", "category": "Tintify", "title": "Choose Color" },
+      { "command": "windowColor.selectBars", "category": "Tintify", "title": "Select Bars" },
+      { "command": "windowColor.reset", "category": "Tintify", "title": "Reset Colors" }
     ]
   },
   "scripts": {
